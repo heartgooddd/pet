@@ -5,20 +5,23 @@ let win
 let homeX = 0       // 起始位置（每次走完都回到这里）
 
 // ===== 可调参数 =====
-const WIN_W = 220        // 窗口宽（比桌宠大，给气泡留空间）
-const WIN_H = 210        // 窗口高（顶部留空放气泡，桌宠贴在底部）
-const STEP = 2           // 每次移动几像素（越大走得越快）
-const TICK_MS = 30       // 移动刷新间隔（毫秒，越小越顺滑）
-const IDLE_MIN_MS = 4000 // 待机最少停多久
-const IDLE_MAX_MS = 9000 // 待机最多停多久
-const WALK_MIN = 80      // 单程最短走多远（像素）
-const WALK_MAX = 220     // 单程最长走多远
+const WIN_W = 220
+const WIN_H = 210
+const STEP = 2
+const TICK_MS = 30
+const IDLE_MIN_MS = 4000
+const IDLE_MAX_MS = 9000
+const WALK_MIN = 80
+const WALK_MAX = 220
 
-// ===== 状态机：idle -> walkOut -> walkBack -> idle =====
-let state = 'idle'
+// ===== 状态 =====
+let state = 'idle'       // idle -> walkOut -> walkBack -> idle
 let targetX = 0
 let idleTimer = null
-let paused = false       // 是否被用户暂停
+let paused = false       // 用户手动暂停
+let dragging = false     // 正在被鼠标拖动
+let dragOffset = { x: 0, y: 0 }
+let dragLoop = null
 
 function rand(min, max) {
   return Math.random() * (max - min) + min
@@ -32,21 +35,21 @@ function startIdle() {
 }
 
 function startWalk() {
-  if (paused) return
-  const direction = Math.random() < 0.5 ? -1 : 1   // -1=左, 1=右
+  if (paused || dragging) return
+  const direction = Math.random() < 0.5 ? -1 : 1
   const distance = rand(WALK_MIN, WALK_MAX)
 
   const screenW = screen.getPrimaryDisplay().workAreaSize.width
   targetX = homeX + direction * distance
-  targetX = Math.max(0, Math.min(screenW - WIN_W, targetX)) // 不走出屏幕
-  targetX = Math.round(targetX)                              // 取整，setPosition 只收整数
+  targetX = Math.max(0, Math.min(screenW - WIN_W, targetX))
+  targetX = Math.round(targetX)
 
   state = 'walkOut'
   win.webContents.send('anim', { name: 'walk', facing: direction === 1 ? 'right' : 'left' })
 }
 
 function tick() {
-  if (paused) return
+  if (paused || dragging) return   // 暂停或拖动时，自动走动暂时让路
   if (state === 'idle') return
 
   const [x, y] = win.getPosition()
@@ -68,18 +71,43 @@ function tick() {
   win.setPosition(x + dir * STEP, y)
 }
 
-// 暂停/继续：冻结或恢复 移动 + 动画
 function setPaused(p) {
   paused = p
   win.webContents.send('pause', p)
   if (p) {
-    clearTimeout(idleTimer) // 暂停时别让它偷偷开始走
+    clearTimeout(idleTimer)
   } else if (state === 'idle') {
-    startIdle()             // 恢复后重新计时
+    startIdle()
   }
 }
 
-// 右键时弹出的原生菜单
+// ===== 拖动 =====
+// 思路：记下"光标与窗口左上角的偏差"，然后每帧把窗口挪到 光标-偏差，
+// 这样你最初按住的那个点会一直待在光标下面。
+function dragStart() {
+  dragging = true
+  clearTimeout(idleTimer)
+  state = 'idle'
+  win.webContents.send('anim', { name: 'scratch', facing: 'left' }) // 被拎起来时安静站着
+
+  const cursor = screen.getCursorScreenPoint()
+  const [wx, wy] = win.getPosition()
+  dragOffset = { x: cursor.x - wx, y: cursor.y - wy }
+
+  if (dragLoop) clearInterval(dragLoop)
+  dragLoop = setInterval(() => {
+    const c = screen.getCursorScreenPoint()
+    win.setPosition(Math.round(c.x - dragOffset.x), Math.round(c.y - dragOffset.y))
+  }, 16)
+}
+
+function dragEnd() {
+  dragging = false
+  if (dragLoop) { clearInterval(dragLoop); dragLoop = null }
+  homeX = win.getPosition()[0] // 松手处变成新的“家”
+  if (!paused) startIdle()     // 从新位置继续待机
+}
+
 function showContextMenu() {
   const menu = Menu.buildFromTemplate([
     { label: '打招呼', click: () => win.webContents.send('greet', '你好呀') },
@@ -102,10 +130,16 @@ function createWindow() {
     skipTaskbar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      // 关闭 webSecurity 以便用 canvas 读取本地图片像素做透明检测。
+      // 本应用只加载本地文件，故安全；以后若加载网络内容需重新评估。
+      webSecurity: false,
     },
   })
 
   win.setAlwaysOnTop(true, 'floating')
+  // 默认让鼠标穿透；forward:true 让 mousemove 仍能传给页面，
+  // 页面据此判断光标是否在身体上，再决定要不要临时关掉穿透。
+  win.setIgnoreMouseEvents(true, { forward: true })
 
   const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize
   homeX = Math.round(sw / 2 - WIN_W / 2)
@@ -120,8 +154,10 @@ function createWindow() {
   })
 }
 
-// 收到页面的"右键了"消息，弹原生菜单
 ipcMain.on('show-menu', showContextMenu)
+ipcMain.on('set-ignore', (_e, ignore) => win.setIgnoreMouseEvents(ignore, { forward: true }))
+ipcMain.on('drag-start', dragStart)
+ipcMain.on('drag-end', dragEnd)
 
 app.whenReady().then(() => {
   createWindow()
