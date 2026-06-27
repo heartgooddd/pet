@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   onAnim: (callback) => ipcRenderer.on('anim', (_event, data) => callback(data)),
   onGreet: (callback) => ipcRenderer.on('greet', (_event, text) => callback(text)),
   onPause: (callback) => ipcRenderer.on('pause', (_event, paused) => callback(paused)),
+  onPetStatus: (callback) => ipcRenderer.on('pet-status', (_event, state) => callback(state)),
 
   // 页面 -> 主进程
   showMenu: () => ipcRenderer.send('show-menu'),

@@ -1,5 +1,6 @@
 const { app, BrowserWindow, screen, Menu, ipcMain, safeStorage, shell } = require('electron')
 const path = require('path')
+const http = require('http')
 const { createConfigStore, streamChat } = require('./ai')
 
 let win
@@ -15,6 +16,9 @@ const IDLE_MAX_MS = 9000
 const WALK_MIN = 80
 const WALK_MAX = 220
 
+// 本地状态服务端口：Claude Code 的 hooks 会往这里 POST 工作状态（见 claude-pet-hook.sh）
+const STATUS_PORT = Number(process.env.PET_STATUS_PORT) || 51766
+
 // ===== 状态 =====
 let state = 'idle'       // idle -> walkOut -> walkBack -> idle
 let targetX = 0
@@ -28,6 +32,8 @@ let settingsWin = null   // AI 设置窗口（只开一个）
 let configStore = null   // 本地 AI 配置（app ready 后创建）
 let chatHistory = []     // 最近的对话，用于多轮上下文
 let chatBusy = false     // 同一时间只处理一个 AI 请求
+let claudeBusy = false   // Claude Code 工作/等待中为 true，期间桌宠站定不乱走
+let doneTimer = null      // “搞定了”庆祝结束后恢复待机的计时器
 
 // 桌宠的人设：让 AI 用 Gardevoir 的口吻回答（人设不是隐私配置，写在这里没问题）
 const SYSTEM_PROMPT =
@@ -78,7 +84,7 @@ function startIdle() {
 }
 
 function startWalk() {
-  if (paused || dragging) return
+  if (paused || dragging || claudeBusy) return
   const direction = Math.random() < 0.5 ? -1 : 1
   const distance = rand(WALK_MIN, WALK_MAX)
 
@@ -92,7 +98,7 @@ function startWalk() {
 }
 
 function tick() {
-  if (paused || dragging) return   // 暂停或拖动时，自动走动暂时让路
+  if (paused || dragging || claudeBusy) return   // 暂停 / 拖动 / Claude 工作中，自动走动暂时让路
   if (state === 'idle') return
 
   const [x, y] = win.getPosition()
@@ -122,6 +128,67 @@ function setPaused(p) {
   } else if (state === 'idle') {
     startIdle()
   }
+}
+
+// ===== Claude Code 工作状态 =====
+// 收到 hooks 转来的状态后：更新头顶气泡，并让桌宠站定 / 庆祝 / 恢复待机。
+function sendStatus(s) {
+  if (win && !win.isDestroyed()) win.webContents.send('pet-status', s)
+}
+
+function setPetStatus(s) {
+  if (!win || win.isDestroyed()) return
+  clearTimeout(doneTimer)
+
+  if (s === 'working' || s === 'waiting') {
+    claudeBusy = true
+    clearTimeout(idleTimer)                         // 停下自动走动
+    state = 'idle'
+    win.webContents.send('anim', { name: 'scratch', facing: 'left' })
+    sendStatus(s)
+  } else if (s === 'done') {
+    claudeBusy = true                               // 庆祝期间先别乱走
+    clearTimeout(idleTimer)
+    state = 'idle'
+    win.webContents.send('anim', { name: 'cheer', facing: 'left' })
+    sendStatus('done')
+    doneTimer = setTimeout(() => {                  // 庆祝结束 -> 清气泡 + 恢复待机
+      claudeBusy = false
+      sendStatus('idle')
+      if (!paused && !dragging) startIdle()
+    }, 2800)
+  } else {                                          // idle / 未知 -> 复位
+    claudeBusy = false
+    sendStatus('idle')
+    if (!paused && !dragging) startIdle()
+  }
+}
+
+// 只监听本机回环地址（127.0.0.1），外部网络访问不到；
+// 唯一职责：把 Claude Code hooks POST 来的状态转给渲染层。
+function startStatusServer() {
+  const server = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/status') {
+      let body = ''
+      req.on('data', (c) => { body += c; if (body.length > 10000) req.destroy() })
+      req.on('end', () => {
+        let s = 'idle'
+        try { s = String(JSON.parse(body || '{}').state || 'idle') } catch (_) {}
+        setPetStatus(s)
+        res.writeHead(204); res.end()
+      })
+      return
+    }
+    if (req.method === 'GET' && req.url === '/ping') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok')
+      return
+    }
+    res.writeHead(404); res.end()
+  })
+  server.on('error', (err) => console.error('[pet] 状态服务启动失败：', err.message))
+  server.listen(STATUS_PORT, '127.0.0.1', () => {
+    console.log(`[pet] 状态服务已就绪：http://127.0.0.1:${STATUS_PORT}（供 Claude Code hooks 调用）`)
+  })
 }
 
 // ===== 拖动 =====
@@ -322,6 +389,7 @@ app.whenReady().then(() => {
     safeStorage,
   })
   createWindow()
+  startStatusServer()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

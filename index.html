@@ -55,6 +55,15 @@
       border-right: 6px solid transparent;
       border-top: 6px solid #fff;
     }
+
+    /* Claude Code 工作状态气泡的配色（气泡和小三角要同色）*/
+    #bubble.st-working { background: #eef3ff; color: #2b4a8b; animation: petPulse 1.3s ease-in-out infinite; }
+    #bubble.st-working::after { border-top-color: #eef3ff; }
+    #bubble.st-waiting { background: #fff6e5; color: #8a5300; }
+    #bubble.st-waiting::after { border-top-color: #fff6e5; }
+    #bubble.st-done    { background: #e8fbef; color: #1c7a3b; }
+    #bubble.st-done::after { border-top-color: #e8fbef; }
+    @keyframes petPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
   </style>
 </head>
 <body>
@@ -71,6 +80,7 @@
     const ANIMS = {
       scratch: { base: 'assets/gardevoir/frames/scratch/', count: 6, fps: 6 },
       walk:    { base: 'assets/gardevoir/frames/walk/',    count: 8, fps: 8 },
+      cheer:   { base: 'assets/gardevoir/frames/cheer/',   count: 5, fps: 8 },  // “搞定了”庆祝
     };
 
     const pet = document.getElementById('pet');
@@ -154,13 +164,43 @@
       startLoop();
     }
 
-    // ===== 对话气泡 =====
+    // ===== 头顶气泡：普通打招呼 + Claude Code 工作状态 =====
     let bubbleTimer = null;
-    function greet(text) {
+    let stickyText = '';      // 当前工作状态文字（'' = 没有）
+    let stickyCls = '';
+
+    function paintBubble(text, cls) {
       bubble.textContent = text;
-      bubble.classList.add('show');
+      bubble.className = cls ? ('show ' + cls) : 'show';
+    }
+    function hideBubble() { bubble.className = ''; }
+    function restoreSticky() {            // 临时气泡结束后，回到工作状态（若有）
+      if (stickyText) paintBubble(stickyText, stickyCls);
+      else hideBubble();
+    }
+
+    // 临时打招呼：显示几秒后自动回到当前工作状态
+    function greet(text) {
+      paintBubble(text, 'greet');
       clearTimeout(bubbleTimer);
-      bubbleTimer = setTimeout(() => bubble.classList.remove('show'), 2500);
+      bubbleTimer = setTimeout(restoreSticky, 2500);
+    }
+
+    // 来自 Claude Code 的状态（main.js 经 hooks 转发过来）
+    function setStatus(s) {
+      clearTimeout(bubbleTimer);
+      if (s === 'working') {
+        stickyText = '💻 工作中…'; stickyCls = 'st-working'; paintBubble(stickyText, stickyCls);
+      } else if (s === 'waiting') {
+        stickyText = '👀 等你操作'; stickyCls = 'st-waiting'; paintBubble(stickyText, stickyCls);
+      } else if (s === 'done') {
+        stickyText = ''; stickyCls = '';
+        paintBubble('🎉 搞定了！', 'st-done');
+        bubbleTimer = setTimeout(hideBubble, 2600);   // 庆祝气泡几秒后自动消失
+      } else {                                          // idle / 复位
+        stickyText = ''; stickyCls = '';
+        hideBubble();
+      }
     }
 
     // ===== 鼠标穿透 + 拖动 =====
@@ -205,6 +245,7 @@
       window.petAPI.onAnim(({ name, facing }) => play(name, facing));
       window.petAPI.onGreet(greet);
       window.petAPI.onPause(setPaused);
+      window.petAPI.onPetStatus(setStatus);
     }
   </script>
 </body>
