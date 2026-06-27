@@ -1,0 +1,13 @@
+{
+  "name": "desktop-pet",
+  "version": "0.1.0",
+  "description": "Mac 桌面宠物 - Gardevoir",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^42.5.0"
+  }
+}

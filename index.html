@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Desktop Pet</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;   /* 网页本身也透明，露出桌面 */
+      overflow: hidden;
+    }
+
+    #pet {
+      width: 160px;
+      height: 160px;
+      object-fit: contain;           /* 整张图完整显示，不裁切 */
+      image-rendering: pixelated;    /* 关键：保持像素锐利，不模糊 */
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-user-drag: none;       /* 暂时禁止拖动（这一步不做拖动） */
+    }
+  </style>
+</head>
+<body>
+  <img id="pet" src="assets/gardevoir/frames/walk/01.png" alt="pet">
+</body>
+</html>
