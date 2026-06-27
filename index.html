@@ -25,6 +25,53 @@
   </style>
 </head>
 <body>
-  <img id="pet" src="assets/gardevoir/frames/walk/01.png" alt="pet">
+  <img id="pet" src="assets/gardevoir/frames/scratch/01.png" alt="pet">
+
+  <script>
+    // ===== 动画播放器 =====
+    // 页面只负责"放动画"。放哪组、朝哪边，由主进程(main.js)发指令决定。
+
+    // 每组动作的配置：图片目录、帧数、每秒几帧
+    const ANIMS = {
+      scratch: { base: 'assets/gardevoir/frames/scratch/', count: 6, fps: 6 }, // 待机
+      walk:    { base: 'assets/gardevoir/frames/walk/',    count: 8, fps: 8 }, // 走路
+    };
+
+    const pet = document.getElementById('pet');
+
+    // 提前把所有动作的所有帧都加载好，切换时不闪。
+    const cache = {};
+    for (const [name, cfg] of Object.entries(ANIMS)) {
+      cache[name] = [];
+      for (let i = 1; i <= cfg.count; i++) {
+        const fileName = String(i).padStart(2, '0') + '.png';
+        const img = new Image();
+        img.src = cfg.base + fileName;
+        cache[name].push(img.src);
+      }
+    }
+
+    // 播放某组动作。facing: 'left' 用原图，'right' 水平翻转（素材默认朝左）。
+    let timer = null;
+    function play(name, facing) {
+      const cfg = ANIMS[name];
+      const frames = cache[name];
+      pet.style.transform = (facing === 'right') ? 'scaleX(-1)' : 'none';
+
+      let i = 0;
+      pet.src = frames[0];
+      if (timer) clearInterval(timer);
+      timer = setInterval(() => {
+        i = (i + 1) % cfg.count;
+        pet.src = frames[i];
+      }, 1000 / cfg.fps);
+    }
+
+    // 默认先待机；之后听主进程的指令切换。
+    play('scratch', 'left');
+    if (window.petAPI) {
+      window.petAPI.onAnim(({ name, facing }) => play(name, facing));
+    }
+  </script>
 </body>
 </html>
