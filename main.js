@@ -32,7 +32,39 @@ let chatBusy = false     // 同一时间只处理一个 AI 请求
 // 桌宠的人设：让 AI 用 Gardevoir 的口吻回答（人设不是隐私配置，写在这里没问题）
 const SYSTEM_PROMPT =
   '你是用户桌面上的宠物精灵 Gardevoir，性格温柔、俏皮又贴心。' +
-  '请用简短自然的中文口语回答，像好朋友一样陪用户聊天，偶尔用一点可爱的颜文字，但不要啰嗦。'
+  '请用简短自然的中文口语回答，像好朋友一样陪用户聊天，偶尔用一点可爱的颜文字，但不要啰嗦。\n' +
+  '【非常重要·必须遵守】你没有联网能力，也无法获取任何实时或最新信息——' +
+  '包括今天的比赛/比分、新闻、天气、股价、汇率、热搜、某人现状等。' +
+  '遇到这类问题，要诚实承认你查不到、不知道，绝对不许编造比分、数据、事实，' +
+  '也绝对不许谎称自己"联网查过""偷偷搜了"——你根本不能上网。' +
+  '不确定的事就说不确定，可以用可爱的口吻表达，但内容必须真实，宁可说"我不知道"也不要瞎编。'
+
+// 模型不知道当前日期，每次请求时把"现在"告诉它，避免它凭空编造时间。
+function buildSystemPrompt() {
+  const now = new Date()
+  const today = now.toLocaleDateString('zh-CN', {
+    year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
+  })
+  return SYSTEM_PROMPT +
+    `\n（系统提示：现在是${today}。回答涉及日期、时间、"今天/最近"之类的问题时以此为准，不要自己猜。）`
+}
+
+// ===== 智能联网 =====
+// 只有问到实时/外部信息时，才给模型加 :online 后缀走 OpenRouter 联网搜索；
+// 日常闲聊用基础模型，不产生搜索费、也更快。
+const REALTIME_RE = new RegExp(
+  '新闻|头条|热搜|热点|资讯|最新消息|最新进展|比分|赛果|赛程|比赛|球赛|联赛|世界杯|欧冠|英超|nba|' +
+  '天气|气温|下雨|降雨|台风|股价|股票|大盘|指数|涨跌|汇率|油价|金价|币价|比特币|行情|股市|' +
+  '发布会|上映|开奖|彩票|疫情|确诊|实时|现在.*怎么样|' +
+  '搜一下|搜一搜|查一下|查查|搜索|帮我查|上网查|百度一下|谷歌|google|' +
+  '最近.*(新闻|消息|情况|动态|进展)|今天.*(比赛|比分|天气|新闻|股|价|行情)',
+  'i'
+)
+
+function pickModel(baseModel, message) {
+  if (/:online$/i.test(baseModel)) return baseModel            // 用户已手动开了全程联网
+  return REALTIME_RE.test(message || '') ? baseModel + ':online' : baseModel
+}
 
 function rand(min, max) {
   return Math.random() * (max - min) + min
@@ -229,14 +261,15 @@ ipcMain.on('chat-send', async (e, text) => {
 
   chatBusy = true
   const userMsg = { role: 'user', content: message }
-  const messages = [{ role: 'system', content: SYSTEM_PROMPT }, ...chatHistory, userMsg]
+  const messages = [{ role: 'system', content: buildSystemPrompt() }, ...chatHistory, userMsg]
+  const model = pickModel(cfg.model, message)   // 实时问题自动联网
   sender.send('chat:start')
 
   let reply = ''
   try {
     reply = await streamChat({
       apiKey: cfg.apiKey,
-      model: cfg.model,
+      model,
       endpoint: cfg.endpoint,
       messages,
       onDelta: (delta) => { if (!sender.isDestroyed()) sender.send('chat:delta', delta) },
