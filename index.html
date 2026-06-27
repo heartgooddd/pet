@@ -9,37 +9,72 @@
       padding: 0;
       width: 100%;
       height: 100%;
-      background: transparent;   /* 网页本身也透明，露出桌面 */
+      background: transparent;
       overflow: hidden;
     }
 
+    /* 桌宠贴在透明窗口底部、水平居中 */
     #pet {
+      position: absolute;
+      bottom: 0;
+      left: 30px;                    /* (220-160)/2，水平居中 */
       width: 160px;
       height: 160px;
-      object-fit: contain;           /* 整张图完整显示，不裁切 */
-      image-rendering: pixelated;    /* 关键：保持像素锐利，不模糊 */
+      object-fit: contain;
+      image-rendering: pixelated;    /* 保持像素锐利 */
       -webkit-user-select: none;
       user-select: none;
-      -webkit-user-drag: none;       /* 暂时禁止拖动（这一步不做拖动） */
+      -webkit-user-drag: none;
+    }
+
+    /* 头顶上方的对话气泡 */
+    #bubble {
+      position: absolute;
+      top: 4px;
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: 200px;
+      padding: 7px 12px;
+      background: #fff;
+      color: #333;
+      border-radius: 14px;
+      font-family: -apple-system, "PingFang SC", sans-serif;
+      font-size: 15px;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+      opacity: 0;                    /* 默认隐藏 */
+      transition: opacity 0.2s;
+      pointer-events: none;
+    }
+    #bubble.show { opacity: 1; }
+    /* 气泡下方的小三角，指向桌宠 */
+    #bubble::after {
+      content: '';
+      position: absolute;
+      bottom: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top: 6px solid #fff;
     }
   </style>
 </head>
 <body>
+  <div id="bubble"></div>
   <img id="pet" src="assets/gardevoir/frames/scratch/01.png" alt="pet">
 
   <script>
     // ===== 动画播放器 =====
-    // 页面只负责"放动画"。放哪组、朝哪边，由主进程(main.js)发指令决定。
-
-    // 每组动作的配置：图片目录、帧数、每秒几帧
     const ANIMS = {
-      scratch: { base: 'assets/gardevoir/frames/scratch/', count: 6, fps: 6 }, // 待机
-      walk:    { base: 'assets/gardevoir/frames/walk/',    count: 8, fps: 8 }, // 走路
+      scratch: { base: 'assets/gardevoir/frames/scratch/', count: 6, fps: 6 },
+      walk:    { base: 'assets/gardevoir/frames/walk/',    count: 8, fps: 8 },
     };
 
     const pet = document.getElementById('pet');
+    const bubble = document.getElementById('bubble');
 
-    // 提前把所有动作的所有帧都加载好，切换时不闪。
+    // 预加载所有帧
     const cache = {};
     for (const [name, cfg] of Object.entries(ANIMS)) {
       cache[name] = [];
@@ -51,26 +86,61 @@
       }
     }
 
-    // 播放某组动作。facing: 'left' 用原图，'right' 水平翻转（素材默认朝左）。
+    // 当前动画状态（暂停后能从原地继续，不会跳回第一帧）
     let timer = null;
-    function play(name, facing) {
-      const cfg = ANIMS[name];
-      const frames = cache[name];
-      pet.style.transform = (facing === 'right') ? 'scaleX(-1)' : 'none';
+    let frames = cache.scratch;
+    let frameIndex = 0;
+    let fps = 6;
+    let paused = false;
 
-      let i = 0;
-      pet.src = frames[0];
+    function startLoop() {
       if (timer) clearInterval(timer);
+      timer = null;
+      if (paused) return;
       timer = setInterval(() => {
-        i = (i + 1) % cfg.count;
-        pet.src = frames[i];
-      }, 1000 / cfg.fps);
+        frameIndex = (frameIndex + 1) % frames.length;
+        pet.src = frames[frameIndex];
+      }, 1000 / fps);
     }
 
-    // 默认先待机；之后听主进程的指令切换。
+    // 切换到某组动作；facing='right' 时水平翻转（素材默认朝左）
+    function play(name, facing) {
+      const cfg = ANIMS[name];
+      frames = cache[name];
+      fps = cfg.fps;
+      pet.style.transform = (facing === 'right') ? 'scaleX(-1)' : 'none';
+      frameIndex = 0;
+      pet.src = frames[0];
+      startLoop();
+    }
+
+    // 暂停/继续：冻结或恢复帧循环
+    function setPaused(p) {
+      paused = p;
+      startLoop();
+    }
+
+    // 显示一句话气泡，2.5 秒后自动消失
+    let bubbleTimer = null;
+    function greet(text) {
+      bubble.textContent = text;
+      bubble.classList.add('show');
+      clearTimeout(bubbleTimer);
+      bubbleTimer = setTimeout(() => bubble.classList.remove('show'), 2500);
+    }
+
+    // 右键 -> 请主进程弹出原生菜单
+    window.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (window.petAPI) window.petAPI.showMenu();
+    });
+
+    // 默认先待机，并接上主进程的各种指令
     play('scratch', 'left');
     if (window.petAPI) {
       window.petAPI.onAnim(({ name, facing }) => play(name, facing));
+      window.petAPI.onGreet(greet);
+      window.petAPI.onPause(setPaused);
     }
   </script>
 </body>

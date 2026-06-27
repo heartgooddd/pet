@@ -1,64 +1,65 @@
-const { app, BrowserWindow, screen } = require('electron')
+const { app, BrowserWindow, screen, Menu, ipcMain } = require('electron')
 const path = require('path')
 
 let win
 let homeX = 0       // 起始位置（每次走完都回到这里）
 
-// ===== 可调参数（想改桌宠性格，调这里就行）=====
-const STEP = 2            // 每次移动几像素（越大走得越快）
-const TICK_MS = 30        // 移动刷新间隔（毫秒，越小越顺滑）
-const IDLE_MIN_MS = 4000  // 待机最少停多久（毫秒）
-const IDLE_MAX_MS = 9000  // 待机最多停多久
-const WALK_MIN = 80       // 单程最短走多远（像素）
-const WALK_MAX = 220      // 单程最长走多远
+// ===== 可调参数 =====
+const WIN_W = 220        // 窗口宽（比桌宠大，给气泡留空间）
+const WIN_H = 210        // 窗口高（顶部留空放气泡，桌宠贴在底部）
+const STEP = 2           // 每次移动几像素（越大走得越快）
+const TICK_MS = 30       // 移动刷新间隔（毫秒，越小越顺滑）
+const IDLE_MIN_MS = 4000 // 待机最少停多久
+const IDLE_MAX_MS = 9000 // 待机最多停多久
+const WALK_MIN = 80      // 单程最短走多远（像素）
+const WALK_MAX = 220     // 单程最长走多远
 
-// ===== 状态机：idle(待机) -> walkOut(走出去) -> walkBack(走回来) -> idle =====
+// ===== 状态机：idle -> walkOut -> walkBack -> idle =====
 let state = 'idle'
-let targetX = 0           // walkOut 要走到的横坐标
+let targetX = 0
 let idleTimer = null
+let paused = false       // 是否被用户暂停
 
 function rand(min, max) {
   return Math.random() * (max - min) + min
 }
 
-// 切到"待机"：通知页面播放 scratch，并安排隔一会儿再去走动
 function startIdle() {
   state = 'idle'
   win.webContents.send('anim', { name: 'scratch', facing: 'left' })
+  clearTimeout(idleTimer)
   idleTimer = setTimeout(startWalk, rand(IDLE_MIN_MS, IDLE_MAX_MS))
 }
 
-// 切到"走出去"：随机选方向和距离，并保证不会走出屏幕
 function startWalk() {
-  const direction = Math.random() < 0.5 ? -1 : 1   // -1=向左, 1=向右
+  if (paused) return
+  const direction = Math.random() < 0.5 ? -1 : 1   // -1=左, 1=右
   const distance = rand(WALK_MIN, WALK_MAX)
 
   const screenW = screen.getPrimaryDisplay().workAreaSize.width
-  const winW = win.getBounds().width
   targetX = homeX + direction * distance
-  targetX = Math.max(0, Math.min(screenW - winW, targetX)) // 夹在屏幕内
+  targetX = Math.max(0, Math.min(screenW - WIN_W, targetX)) // 不走出屏幕
+  targetX = Math.round(targetX)                              // 取整，setPosition 只收整数
 
   state = 'walkOut'
   win.webContents.send('anim', { name: 'walk', facing: direction === 1 ? 'right' : 'left' })
 }
 
-// 每隔 TICK_MS 推进一步移动；走动时才动，待机时什么都不做
 function tick() {
+  if (paused) return
   if (state === 'idle') return
 
   const [x, y] = win.getPosition()
   const goalX = (state === 'walkOut') ? targetX : homeX
 
-  // 到达目标（差距小于一步）就吸附到位，并切换下一个状态
   if (Math.abs(goalX - x) <= STEP) {
     win.setPosition(goalX, y)
     if (state === 'walkOut') {
       state = 'walkBack'
-      // 回程方向与去程相反，朝向也跟着翻
       const facing = goalX >= homeX ? 'left' : 'right'
       win.webContents.send('anim', { name: 'walk', facing })
     } else {
-      startIdle() // 回到家了，继续待机
+      startIdle()
     }
     return
   }
@@ -67,10 +68,32 @@ function tick() {
   win.setPosition(x + dir * STEP, y)
 }
 
+// 暂停/继续：冻结或恢复 移动 + 动画
+function setPaused(p) {
+  paused = p
+  win.webContents.send('pause', p)
+  if (p) {
+    clearTimeout(idleTimer) // 暂停时别让它偷偷开始走
+  } else if (state === 'idle') {
+    startIdle()             // 恢复后重新计时
+  }
+}
+
+// 右键时弹出的原生菜单
+function showContextMenu() {
+  const menu = Menu.buildFromTemplate([
+    { label: '打招呼', click: () => win.webContents.send('greet', '你好呀') },
+    { label: paused ? '继续' : '暂停', click: () => setPaused(!paused) },
+    { type: 'separator' },
+    { label: '退出', click: () => app.quit() },
+  ])
+  menu.popup({ window: win })
+}
+
 function createWindow() {
   win = new BrowserWindow({
-    width: 160,
-    height: 160,
+    width: WIN_W,
+    height: WIN_H,
     transparent: true,
     frame: false,
     resizable: false,
@@ -84,20 +107,21 @@ function createWindow() {
 
   win.setAlwaysOnTop(true, 'floating')
 
-  // 把"家"安在屏幕水平居中、偏下的位置，左右都有走动空间
   const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize
-  homeX = Math.round(sw / 2 - 80)
+  homeX = Math.round(sw / 2 - WIN_W / 2)
   const homeY = Math.round(sh * 0.7)
   win.setPosition(homeX, homeY)
 
   win.loadFile('index.html')
 
-  // 等页面加载好（监听已就绪）再开始行为，确保第一条指令不会丢
   win.webContents.on('did-finish-load', () => {
     startIdle()
     setInterval(tick, TICK_MS)
   })
 }
+
+// 收到页面的"右键了"消息，弹原生菜单
+ipcMain.on('show-menu', showContextMenu)
 
 app.whenReady().then(() => {
   createWindow()
