@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>AI 设置</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: transparent;
+      font-family: -apple-system, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-user-select: none; user-select: none;
+    }
+    #app {
+      display: flex; flex-direction: column;
+      height: 100vh;
+      background: #fff;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    /* 顶栏（可拖动整窗）*/
+    #bar {
+      -webkit-app-region: drag;
+      flex: 0 0 auto;
+      height: 52px;
+      display: flex; align-items: center;
+      padding: 0 14px;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(20px);
+      border-bottom: 1px solid #ececec;
+    }
+    #title { font-size: 15px; font-weight: 600; color: #111; }
+    #close {
+      -webkit-app-region: no-drag;
+      margin-left: auto;
+      width: 26px; height: 26px; border: none; border-radius: 50%;
+      background: #f0f0f3; color: #8a8a8e; font-size: 14px; cursor: pointer;
+    }
+    #close:hover { background: #e2e2e6; }
+
+    /* 表单区 */
+    #form {
+      flex: 1 1 auto; overflow-y: auto;
+      padding: 16px 18px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    label { display: block; font-size: 13px; color: #444; margin-bottom: 6px; font-weight: 500; }
+    input {
+      width: 100%; height: 36px; padding: 0 12px;
+      border: 1px solid #e2e2e6; border-radius: 9px;
+      font-size: 14px; outline: none;
+      -webkit-user-select: text; user-select: text;
+    }
+    input:focus { border-color: #0b93f6; }
+    .hint { font-size: 12px; color: #8e8e93; margin-top: 5px; }
+    .hint a { color: #0b93f6; text-decoration: none; }
+
+    /* 底部按钮 */
+    #footer {
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 18px;
+      border-top: 1px solid #ececec;
+    }
+    #status { font-size: 12.5px; flex: 1 1 auto; }
+    #status.ok { color: #34a853; }
+    #status.err { color: #ea4335; }
+    button.btn {
+      height: 34px; padding: 0 16px; border: none; border-radius: 9px;
+      font-size: 14px; cursor: pointer;
+    }
+    #clear { background: #f0f0f3; color: #d33; }
+    #clear:hover { background: #e2e2e6; }
+    #save { background: #0b93f6; color: #fff; font-weight: 500; }
+    #save:hover { background: #0a84e0; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="bar">
+      <div id="title">AI 设置</div>
+      <button id="close" title="关闭">✕</button>
+    </header>
+
+    <div id="form">
+      <div>
+        <label for="apiKey">OpenRouter API Key</label>
+        <input id="apiKey" type="password" placeholder="sk-or-v1-..." autocomplete="off">
+        <div class="hint" id="keyHint">
+          密钥只加密保存在你电脑本地，不会上传也不会进 Git。
+          没有的话去 <a id="getKey" href="#">openrouter.ai</a> 申请。
+        </div>
+      </div>
+      <div>
+        <label for="model">模型名称</label>
+        <input id="model" type="text" placeholder="openai/gpt-4o-mini" autocomplete="off">
+      </div>
+      <div>
+        <label for="endpoint">接口地址</label>
+        <input id="endpoint" type="text" placeholder="https://openrouter.ai/api/v1/chat/completions" autocomplete="off">
+      </div>
+    </div>
+
+    <footer id="footer">
+      <span id="status"></span>
+      <button class="btn" id="clear">清除 Key</button>
+      <button class="btn" id="save">保存</button>
+    </footer>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const apiKey = $('apiKey'), model = $('model'), endpoint = $('endpoint');
+    const statusEl = $('status'), keyHint = $('keyHint');
+
+    function setStatus(text, kind) {
+      statusEl.textContent = text || '';
+      statusEl.className = kind || '';
+    }
+
+    // 根据是否已存 Key，调整输入框占位提示
+    function reflectHasKey(hasApiKey) {
+      apiKey.placeholder = hasApiKey ? '已保存（留空则不修改）' : 'sk-or-v1-...';
+    }
+
+    async function load() {
+      const s = await window.settingsAPI.get();
+      model.value = s.model || '';
+      endpoint.value = s.endpoint || '';
+      reflectHasKey(s.hasApiKey);
+    }
+
+    $('save').addEventListener('click', async () => {
+      setStatus('保存中…', '');
+      try {
+        const s = await window.settingsAPI.save({
+          apiKey: apiKey.value,
+          model: model.value,
+          endpoint: endpoint.value,
+        });
+        apiKey.value = '';
+        reflectHasKey(s.hasApiKey);
+        setStatus('已保存 ✓', 'ok');
+      } catch (e) {
+        setStatus(e.message || '保存失败', 'err');
+      }
+    });
+
+    $('clear').addEventListener('click', async () => {
+      try {
+        const s = await window.settingsAPI.clearKey();
+        apiKey.value = '';
+        reflectHasKey(s.hasApiKey);
+        setStatus('已清除 Key', 'ok');
+      } catch (e) {
+        setStatus(e.message || '清除失败', 'err');
+      }
+    });
+
+    $('close').addEventListener('click', () => window.settingsAPI.close());
+    // 申请 Key 的链接用系统浏览器打开（避免在本窗口里跳转）
+    $('getKey').addEventListener('click', (e) => {
+      e.preventDefault();
+      window.settingsAPI.openExternal && window.settingsAPI.openExternal('https://openrouter.ai/keys');
+    });
+
+    load();
+  </script>
+</body>
+</html>

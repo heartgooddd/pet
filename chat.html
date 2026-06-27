@@ -115,6 +115,15 @@
       display: flex; align-items: center; justify-content: center;
     }
     #send:disabled { background: #c7c7cc; cursor: default; }
+
+    /* 出错 / 未配置时的提示气泡 */
+    .row.pet .bubble.error { background: #fdecea; color: #b3261e; }
+    .settings-btn {
+      display: inline-block; margin-top: 7px;
+      padding: 5px 12px; border: none; border-radius: 13px;
+      background: #0b93f6; color: #fff; font-size: 13px; cursor: pointer;
+    }
+    .settings-btn:hover { background: #0a84e0; }
   </style>
 </head>
 <body>
@@ -180,12 +189,16 @@
       if (typingRow) { typingRow.remove(); typingRow = null; }
     }
 
+    let streaming = false;   // 正在等/收回复时，禁止再次发送
+
     // 发送
     function send() {
+      if (streaming) return;
       const text = input.value.trim();
       if (!text) return;
       addMessage(text, 'me');
       input.value = '';
+      streaming = true;
       sendBtn.disabled = true;
       showTyping();
       if (window.chatAPI) window.chatAPI.send(text);
@@ -196,20 +209,81 @@
       if (e.key === 'Enter') { e.preventDefault(); send(); }
     });
     input.addEventListener('input', () => {
-      sendBtn.disabled = input.value.trim() === '';
+      if (!streaming) sendBtn.disabled = input.value.trim() === '';
     });
 
     document.getElementById('close').addEventListener('click', () => {
       if (window.chatAPI) window.chatAPI.close();
     });
 
-    // 收到桌宠回复
+    // ===== 流式回复：第一段文字到达时建气泡，之后逐段追加（打字机效果）=====
+    let replyBubble = null;
+
+    function ensureReplyBubble() {
+      if (replyBubble) return replyBubble;
+      hideTyping();
+      const row = document.createElement('div');
+      row.className = 'row pet';
+      const face = document.createElement('img');
+      face.className = 'face';
+      face.src = AVATAR;
+      row.appendChild(face);
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      row.appendChild(bubble);
+      messages.appendChild(row);
+      replyBubble = bubble;
+      return bubble;
+    }
+
+    function appendReply(delta) {
+      const bubble = ensureReplyBubble();
+      bubble.textContent += delta;
+      scrollToBottom();
+    }
+
+    function endStream() {
+      replyBubble = null;
+      streaming = false;
+      hideTyping();
+      sendBtn.disabled = input.value.trim() === '';
+    }
+
+    function showReplyError(payload) {
+      const { code, message, partial } = payload || {};
+      hideTyping();
+      replyBubble = null;   // 已收到的 partial 文字留在原气泡里，错误另起一条
+
+      const row = document.createElement('div');
+      row.className = 'row pet';
+      const face = document.createElement('img');
+      face.className = 'face';
+      face.src = AVATAR;
+      row.appendChild(face);
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble error';
+      bubble.textContent = message || '出错了';
+      if (code === 'missing_config') {
+        const btn = document.createElement('button');
+        btn.className = 'settings-btn';
+        btn.textContent = '打开设置';
+        btn.addEventListener('click', () => window.chatAPI && window.chatAPI.openSettings());
+        bubble.appendChild(document.createElement('br'));
+        bubble.appendChild(btn);
+      }
+      row.appendChild(bubble);
+      messages.appendChild(row);
+      scrollToBottom();
+
+      streaming = false;
+      sendBtn.disabled = input.value.trim() === '';
+    }
+
     if (window.chatAPI) {
-      window.chatAPI.onReply((text) => {
-        hideTyping();
-        addMessage(text, 'pet');
-        sendBtn.disabled = input.value.trim() === '';
-      });
+      window.chatAPI.onDelta(appendReply);
+      window.chatAPI.onDone(endStream);
+      window.chatAPI.onError(showReplyError);
     }
 
     // 开场白 + 自动聚焦输入框
