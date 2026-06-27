@@ -22,6 +22,7 @@ let paused = false       // 用户手动暂停
 let dragging = false     // 正在被鼠标拖动
 let dragOffset = { x: 0, y: 0 }
 let dragLoop = null
+let chatWin = null       // 聊天窗口（只开一个）
 
 function rand(min, max) {
   return Math.random() * (max - min) + min
@@ -108,9 +109,31 @@ function dragEnd() {
   if (!paused) startIdle()     // 从新位置继续待机
 }
 
+// 打开聊天窗口（已开则聚焦，不重复开）
+function openChatWindow() {
+  if (chatWin && !chatWin.isDestroyed()) {
+    chatWin.focus()
+    return
+  }
+  chatWin = new BrowserWindow({
+    width: 360,
+    height: 520,
+    resizable: false,
+    frame: false,
+    transparent: true,    // 配合 CSS 圆角
+    hasShadow: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'chat-preload.js'),
+    },
+  })
+  chatWin.loadFile('chat.html')
+  chatWin.on('closed', () => { chatWin = null })
+}
+
 function showContextMenu() {
   const menu = Menu.buildFromTemplate([
     { label: '打招呼', click: () => win.webContents.send('greet', '你好呀') },
+    { label: '聊天…', click: openChatWindow },
     { label: paused ? '继续' : '暂停', click: () => setPaused(!paused) },
     { type: 'separator' },
     { label: '退出', click: () => app.quit() },
@@ -158,6 +181,19 @@ ipcMain.on('show-menu', showContextMenu)
 ipcMain.on('set-ignore', (_e, ignore) => win.setIgnoreMouseEvents(ignore, { forward: true }))
 ipcMain.on('drag-start', dragStart)
 ipcMain.on('drag-end', dragEnd)
+
+// 收到聊天消息 -> 生成回复 -> 送回聊天窗口。
+// 目前固定回复"我收到啦"；以后接真 AI，只需把下面这句换成调用 AI 的结果。
+ipcMain.on('chat-send', (e, _text) => {
+  const reply = '我收到啦'
+  setTimeout(() => {
+    if (!e.sender.isDestroyed()) e.sender.send('chat-reply', reply)
+  }, 700) // 稍等一下，模拟"正在输入"的真实感
+})
+
+ipcMain.on('chat-close', () => {
+  if (chatWin && !chatWin.isDestroyed()) chatWin.close()
+})
 
 app.whenReady().then(() => {
   createWindow()
