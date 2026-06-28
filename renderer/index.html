@@ -78,10 +78,13 @@
 
     // ===== 动画配置 =====
     // 每个动画的帧目录名、帧数、帧率（所有皮肤的目录结构都一致）。
+    // 帧率整体调慢，动作更从容（数值越小越慢）。
     const ANIM_DEFS = {
-      scratch: { dir: 'scratch', count: 6, fps: 6 },
-      walk:    { dir: 'walk',    count: 8, fps: 8 },
-      cheer:   { dir: 'cheer',   count: 5, fps: 8 },  // “搞定了”庆祝
+      scratch: { dir: 'scratch', count: 6, fps: 4 },
+      walk:    { dir: 'walk',    count: 8, fps: 5 },
+      cheer:   { dir: 'cheer',   count: 5, fps: 6 },  // “搞定了”庆祝
+      roll:    { dir: 'roll',    count: 6, fps: 5 },
+      wave:    { dir: 'wave',    count: 4, fps: 4 },
     };
 
     const pet = document.getElementById('pet');
@@ -145,6 +148,7 @@
     let paused = false;
     let currentName = 'scratch';   // 记住当前动作，换皮肤时用新皮肤重画同一动作
     let currentFacing = 'left';
+    let currentStill = false;      // 是否“静止”：工作时冻结在单帧、不循环
 
     function startLoop() {
       if (timer) clearInterval(timer);
@@ -158,10 +162,11 @@
       }, 1000 / fps);
     }
 
-    function play(name, facing) {
+    function play(name, facing, still) {
       const cfg = ANIMS[name];
       currentName = name;
       currentFacing = facing;
+      currentStill = !!still;
       frames = cache[name];
       fps = cfg.fps;
       flipped = (facing === 'right');
@@ -170,13 +175,17 @@
       currentImg = frames[0];
       pet.src = currentImg.src;
       drawHit();
-      startLoop();
+      if (still) {                              // 静止：只显示第一帧，停掉循环
+        if (timer) { clearInterval(timer); timer = null; }
+      } else {
+        startLoop();
+      }
     }
 
-    // 切换皮肤：重建帧缓存，再用新皮肤重画当前动作。
+    // 切换皮肤：重建帧缓存，再用新皮肤重画当前动作（保持静止/循环状态）。
     function loadSkin(id) {
       buildSkin(id);
-      play(currentName, currentFacing);
+      play(currentName, currentFacing, currentStill);
     }
 
     function setPaused(p) {
@@ -262,7 +271,7 @@
     // ===== 启动 =====
     play('scratch', 'left');
     if (window.petAPI) {
-      window.petAPI.onAnim(({ name, facing }) => play(name, facing));
+      window.petAPI.onAnim(({ name, facing, still }) => play(name, facing, still));
       window.petAPI.onGreet(greet);
       window.petAPI.onPause(setPaused);
       window.petAPI.onPetStatus(setStatus);

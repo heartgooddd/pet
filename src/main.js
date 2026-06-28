@@ -10,7 +10,7 @@ let homeX = 0       // 起始位置（每次走完都回到这里）
 // ===== 可调参数 =====
 const WIN_W = 220
 const WIN_H = 210
-const STEP = 2
+const STEP = 1        // 走动速度（像素/帧）：调慢，走得更从容
 const TICK_MS = 30
 const IDLE_MIN_MS = 4000
 const IDLE_MAX_MS = 9000
@@ -87,11 +87,30 @@ function rand(min, max) {
   return Math.random() * (max - min) + min
 }
 
+// 待机时随机挑选的“小动作”（都是原地动画）；scratch 权重大一些，更自然。
+const IDLE_POSES = ['scratch', 'scratch', 'scratch', 'wave', 'roll']
+
+// 让桌宠静止：冻结在单帧、不循环（工作时用）。
+function freezePet() {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('anim', { name: 'scratch', facing: 'left', still: true })
+  }
+}
+
 function startIdle() {
   state = 'idle'
-  win.webContents.send('anim', { name: 'scratch', facing: 'left' })
+  const pose = IDLE_POSES[Math.floor(Math.random() * IDLE_POSES.length)]
+  const facing = Math.random() < 0.5 ? 'left' : 'right'
+  win.webContents.send('anim', { name: pose, facing })
   clearTimeout(idleTimer)
-  idleTimer = setTimeout(startWalk, rand(IDLE_MIN_MS, IDLE_MAX_MS))
+  idleTimer = setTimeout(nextActivity, rand(IDLE_MIN_MS, IDLE_MAX_MS))
+}
+
+// 待机计时到了：自己编排下一步——约一半概率走两步，否则换个小动作。
+function nextActivity() {
+  if (paused || dragging || claudeBusy) return
+  if (Math.random() < 0.45) startWalk()
+  else startIdle()
 }
 
 function startWalk() {
@@ -136,6 +155,8 @@ function setPaused(p) {
   win.webContents.send('pause', p)
   if (p) {
     clearTimeout(idleTimer)
+  } else if (claudeBusy) {
+    freezePet()
   } else if (state === 'idle') {
     startIdle()
   }
@@ -223,7 +244,7 @@ function setPetStatus(s) {
     claudeBusy = true
     clearTimeout(idleTimer)                         // 停下自动走动
     state = 'idle'
-    win.webContents.send('anim', { name: 'scratch', facing: 'left' })
+    freezePet()                                     // 你工作时，桌宠静止不动
     sendStatus(s)
   } else if (s === 'done') {
     claudeBusy = true                               // 庆祝期间先别乱走
@@ -294,7 +315,8 @@ function dragEnd() {
   dragging = false
   if (dragLoop) { clearInterval(dragLoop); dragLoop = null }
   homeX = win.getPosition()[0] // 松手处变成新的“家”
-  if (!paused) startIdle()     // 从新位置继续待机
+  if (claudeBusy) freezePet()  // 工作中：放下后继续静止
+  else if (!paused) startIdle() // 否则从新位置继续待机
 }
 
 // 打开聊天窗口（已开则聚焦，不重复开）
