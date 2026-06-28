@@ -23,10 +23,10 @@
 | 部分 | 说明 |
 | --- | --- |
 | 运行时 | [Electron](https://www.electronjs.org/) `^42.5.0` |
-| 主进程 | [`main.js`](main.js) — 窗口、动画状态机、拖动、右键菜单、IPC |
-| AI 模块 | [`ai.js`](ai.js) — 配置存取（含密钥加密）+ OpenRouter 流式请求 |
-| 渲染层 | [`index.html`](index.html)（桌宠本体）/ [`chat.html`](chat.html)（聊天）/ [`settings.html`](settings.html)（设置） |
-| 通信 | `preload.js` 等通过 `contextBridge` 暴露受限 IPC，密钥不出主进程 |
+| 主进程 | [`src/main.js`](src/main.js) — 窗口、动画状态机、拖动、右键菜单、IPC |
+| AI 模块 | [`src/ai.js`](src/ai.js) — 配置存取（含密钥加密）+ OpenRouter 流式请求 |
+| 渲染层 | [`renderer/index.html`](renderer/index.html)（桌宠本体）/ [`renderer/chat.html`](renderer/chat.html)（聊天）/ [`renderer/settings.html`](renderer/settings.html)（设置） |
+| 通信 | [`src/preload/`](src/preload/) 下的 `*-preload.js` 通过 `contextBridge` 暴露受限 IPC，密钥不出主进程 |
 
 ---
 
@@ -85,16 +85,25 @@ npm start
 
 ```
 desktop-pet/
-├── main.js              # 主进程：窗口/动画/拖动/菜单/IPC/聊天转发
-├── ai.js                # AI：配置加密存取 + OpenRouter 流式请求
-├── index.html           # 桌宠本体（逐帧动画 + 透明检测 + 拖动/穿透）
-├── chat.html            # 聊天窗口（iMessage 风格，流式渲染）
-├── settings.html        # AI 设置窗口
-├── *-preload.js         # contextBridge 暴露的受限 IPC 接口
+├── src/
+│   ├── main.js          # 主进程：窗口/动画/拖动/菜单/IPC/聊天转发
+│   ├── ai.js            # AI：配置加密存取 + OpenRouter 流式请求
+│   └── preload/         # contextBridge 暴露的受限 IPC 接口
+│       ├── pet-preload.js
+│       ├── chat-preload.js
+│       └── settings-preload.js
+├── renderer/
+│   ├── index.html       # 桌宠本体（逐帧动画 + 透明检测 + 拖动/穿透）
+│   ├── chat.html        # 聊天窗口（iMessage 风格，流式渲染）
+│   └── settings.html    # AI 设置窗口
 ├── assets/
 │   └── gardevoir/
 │       ├── pet.json     # 桌宠元数据
 │       └── frames/      # 各动作的逐帧 PNG（walk / scratch 等）
+├── scripts/
+│   └── claude-pet-hook.sh   # Claude Code 状态联动的 hook 脚本
+├── docs/
+│   └── CLAUDE-CODE-HOOKS.md # 桌宠 ↔ Claude Code 状态联动说明
 └── package.json
 ```
 
@@ -102,12 +111,12 @@ desktop-pet/
 
 ## 🎨 自定义你的桌宠
 
-动画在 [`index.html`](index.html) 的 `ANIMS` 配置中定义，例如：
+动画在 [`renderer/index.html`](renderer/index.html) 的 `ANIMS` 配置中定义，例如（路径相对于 `renderer/`，故以 `../assets/` 开头）：
 
 ```js
 const ANIMS = {
-  scratch: { base: 'assets/gardevoir/frames/scratch/', count: 6, fps: 6 }, // 待机
-  walk:    { base: 'assets/gardevoir/frames/walk/',    count: 8, fps: 8 }, // 行走
+  scratch: { base: '../assets/gardevoir/frames/scratch/', count: 6, fps: 6 }, // 待机
+  walk:    { base: '../assets/gardevoir/frames/walk/',    count: 8, fps: 8 }, // 行走
 };
 ```
 

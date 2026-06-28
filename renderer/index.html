@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Desktop Pet</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+    }
+
+    #pet {
+      position: absolute;
+      bottom: 0;
+      left: 30px;                    /* (220-160)/2，水平居中 */
+      width: 160px;
+      height: 160px;
+      object-fit: contain;
+      image-rendering: pixelated;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    #bubble {
+      position: absolute;
+      top: 4px;
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: 200px;
+      padding: 7px 12px;
+      background: #fff;
+      color: #333;
+      border-radius: 14px;
+      font-family: -apple-system, "PingFang SC", sans-serif;
+      font-size: 15px;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+      opacity: 0;
+      transition: opacity 0.2s;
+      pointer-events: none;
+    }
+    #bubble.show { opacity: 1; }
+    #bubble::after {
+      content: '';
+      position: absolute;
+      bottom: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top: 6px solid #fff;
+    }
+
+    /* Claude Code 工作状态气泡的配色（气泡和小三角要同色）*/
+    #bubble.st-working { background: #eef3ff; color: #2b4a8b; animation: petPulse 1.3s ease-in-out infinite; }
+    #bubble.st-working::after { border-top-color: #eef3ff; }
+    #bubble.st-waiting { background: #fff6e5; color: #8a5300; }
+    #bubble.st-waiting::after { border-top-color: #fff6e5; }
+    #bubble.st-done    { background: #e8fbef; color: #1c7a3b; }
+    #bubble.st-done::after { border-top-color: #e8fbef; }
+    @keyframes petPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+  </style>
+</head>
+<body>
+  <div id="bubble"></div>
+  <img id="pet" src="../assets/gardevoir/frames/scratch/01.png" alt="pet">
+
+  <script>
+    // ===== 桌宠图片框在窗口里的位置（要和上面的 CSS 保持一致）=====
+    const BOX_LEFT = 30;          // #pet 的 left
+    const BOX_SIZE = 160;         // #pet 宽高
+    const BOX_TOP = 210 - 160;    // 窗口高(WIN_H) - 图片高 = 贴底后的顶边 = 50
+
+    // ===== 动画配置 =====
+    // 每个动画的帧目录名、帧数、帧率（所有皮肤的目录结构都一致）。
+    const ANIM_DEFS = {
+      scratch: { dir: 'scratch', count: 6, fps: 6 },
+      walk:    { dir: 'walk',    count: 8, fps: 8 },
+      cheer:   { dir: 'cheer',   count: 5, fps: 8 },  // “搞定了”庆祝
+    };
+
+    const pet = document.getElementById('pet');
+    const bubble = document.getElementById('bubble');
+
+    // 初始皮肤由主进程通过 URL hash 注入（#skinId），缺省 gardevoir。
+    let skinId = decodeURIComponent((location.hash || '').replace(/^#/, '')) || 'gardevoir';
+    const ANIMS = {};
+    const cache = {};
+
+    // 按当前皮肤重建动画路径并预加载所有帧（保存 Image 对象本身，供透明检测用）。
+    function buildSkin(id) {
+      skinId = id || 'gardevoir';
+      for (const [name, def] of Object.entries(ANIM_DEFS)) {
+        const base = `../assets/${skinId}/frames/${def.dir}/`;
+        ANIMS[name] = { base, count: def.count, fps: def.fps };
+        cache[name] = [];
+        for (let i = 1; i <= def.count; i++) {
+          const img = new Image();
+          img.src = base + String(i).padStart(2, '0') + '.png';
+          cache[name].push(img);
+        }
+      }
+    }
+    buildSkin(skinId);
+
+    // ===== 隐藏画布：用来读取“当前这一帧”某个点是不是透明 =====
+    const hit = document.createElement('canvas');
+    hit.width = BOX_SIZE;
+    hit.height = BOX_SIZE;
+    const hctx = hit.getContext('2d', { willReadFrequently: true });
+
+    let currentImg = null;
+    let flipped = false;          // 朝右时图片水平翻转，检测坐标也要跟着镜像
+
+    function drawHit() {
+      if (!currentImg || !currentImg.complete) return;
+      hctx.clearRect(0, 0, BOX_SIZE, BOX_SIZE);
+      hctx.drawImage(currentImg, 0, 0, BOX_SIZE, BOX_SIZE);
+    }
+
+    // 给定窗口内坐标，判断是否落在桌宠“不透明的身体”上
+    function isOverBody(clientX, clientY) {
+      const lx = clientX - BOX_LEFT;
+      const ly = clientY - BOX_TOP;
+      if (lx < 0 || lx >= BOX_SIZE || ly < 0 || ly >= BOX_SIZE) return false;
+      const sx = flipped ? (BOX_SIZE - 1 - lx) : lx;
+      try {
+        const alpha = hctx.getImageData(Math.floor(sx), Math.floor(ly), 1, 1).data[3];
+        return alpha > 10;        // 透明度阈值：基本不透明才算身体
+      } catch (e) {
+        return false;
+      }
+    }
+
+    // ===== 动画播放 =====
+    let timer = null;
+    let frames = cache.scratch;
+    let frameIndex = 0;
+    let fps = 6;
+    let paused = false;
+    let currentName = 'scratch';   // 记住当前动作，换皮肤时用新皮肤重画同一动作
+    let currentFacing = 'left';
+
+    function startLoop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+      if (paused) return;
+      timer = setInterval(() => {
+        frameIndex = (frameIndex + 1) % frames.length;
+        currentImg = frames[frameIndex];
+        pet.src = currentImg.src;
+        drawHit();
+      }, 1000 / fps);
+    }
+
+    function play(name, facing) {
+      const cfg = ANIMS[name];
+      currentName = name;
+      currentFacing = facing;
+      frames = cache[name];
+      fps = cfg.fps;
+      flipped = (facing === 'right');
+      pet.style.transform = flipped ? 'scaleX(-1)' : 'none';
+      frameIndex = 0;
+      currentImg = frames[0];
+      pet.src = currentImg.src;
+      drawHit();
+      startLoop();
+    }
+
+    // 切换皮肤：重建帧缓存，再用新皮肤重画当前动作。
+    function loadSkin(id) {
+      buildSkin(id);
+      play(currentName, currentFacing);
+    }
+
+    function setPaused(p) {
+      paused = p;
+      startLoop();
+    }
+
+    // ===== 头顶气泡：普通打招呼 + Claude Code 工作状态 =====
+    let bubbleTimer = null;
+    let stickyText = '';      // 当前工作状态文字（'' = 没有）
+    let stickyCls = '';
+
+    function paintBubble(text, cls) {
+      bubble.textContent = text;
+      bubble.className = cls ? ('show ' + cls) : 'show';
+    }
+    function hideBubble() { bubble.className = ''; }
+    function restoreSticky() {            // 临时气泡结束后，回到工作状态（若有）
+      if (stickyText) paintBubble(stickyText, stickyCls);
+      else hideBubble();
+    }
+
+    // 临时打招呼：显示几秒后自动回到当前工作状态
+    function greet(text) {
+      paintBubble(text, 'greet');
+      clearTimeout(bubbleTimer);
+      bubbleTimer = setTimeout(restoreSticky, 2500);
+    }
+
+    // 来自 Claude Code 的状态（main.js 经 hooks 转发过来）
+    function setStatus(s) {
+      clearTimeout(bubbleTimer);
+      if (s === 'working') {
+        stickyText = '💻 工作中…'; stickyCls = 'st-working'; paintBubble(stickyText, stickyCls);
+      } else if (s === 'waiting') {
+        stickyText = '👀 等你操作'; stickyCls = 'st-waiting'; paintBubble(stickyText, stickyCls);
+      } else if (s === 'done') {
+        stickyText = ''; stickyCls = '';
+        paintBubble('🎉 搞定了！', 'st-done');
+        bubbleTimer = setTimeout(hideBubble, 2600);   // 庆祝气泡几秒后自动消失
+      } else {                                          // idle / 复位
+        stickyText = ''; stickyCls = '';
+        hideBubble();
+      }
+    }
+
+    // ===== 鼠标穿透 + 拖动 =====
+    let overBody = false;
+    let dragging = false;
+
+    // 鼠标移动时（即使在穿透状态，mousemove 也会被转发过来）：
+    // 在身体上就关掉穿透（可点击/可拖），不在身体上就打开穿透（落到桌面）。
+    window.addEventListener('mousemove', (e) => {
+      if (dragging) return;       // 拖动中保持可交互，别来回切
+      const over = isOverBody(e.clientX, e.clientY);
+      if (over !== overBody) {
+        overBody = over;
+        if (window.petAPI) window.petAPI.setIgnore(!over);
+      }
+    });
+
+    // 在身体上按下左键 -> 开始拖动（窗口跟随由主进程负责）
+    window.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (!isOverBody(e.clientX, e.clientY)) return;
+      dragging = true;
+      if (window.petAPI) window.petAPI.dragStart();
+    });
+
+    // 松开左键 -> 结束拖动
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      if (window.petAPI) window.petAPI.dragEnd();
+    });
+
+    // 右键 -> 原生菜单
+    window.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (window.petAPI) window.petAPI.showMenu();
+    });
+
+    // ===== 启动 =====
+    play('scratch', 'left');
+    if (window.petAPI) {
+      window.petAPI.onAnim(({ name, facing }) => play(name, facing));
+      window.petAPI.onGreet(greet);
+      window.petAPI.onPause(setPaused);
+      window.petAPI.onPetStatus(setStatus);
+      window.petAPI.onSkin(loadSkin);
+    }
+  </script>
+</body>
+</html>

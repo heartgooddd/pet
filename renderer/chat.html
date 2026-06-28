@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Gardevoir</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: transparent;
+      font-family: -apple-system, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-user-select: none; user-select: none;
+    }
+
+    /* 整个聊天窗：圆角 + 白底 */
+    #app {
+      display: flex; flex-direction: column;
+      height: 100vh;
+      background: #fff;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    /* 顶栏（可拖动整窗）*/
+    #bar {
+      -webkit-app-region: drag;
+      flex: 0 0 auto;
+      height: 56px;
+      display: flex; align-items: center; gap: 10px;
+      padding: 0 14px;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(20px);
+      border-bottom: 1px solid #ececec;
+    }
+    #avatar {
+      width: 32px; height: 32px; border-radius: 50%;
+      object-fit: cover; object-position: center top;
+      image-rendering: pixelated;
+      background: #f0f0f3;
+    }
+    #title { font-size: 15px; font-weight: 600; color: #111; }
+    #status { font-size: 12px; color: #8e8e93; margin-top: -2px; }
+    #close {
+      -webkit-app-region: no-drag;
+      margin-left: auto;
+      width: 26px; height: 26px; border: none; border-radius: 50%;
+      background: #f0f0f3; color: #8a8a8e; font-size: 14px; cursor: pointer;
+    }
+    #close:hover { background: #e2e2e6; }
+
+    /* 消息区 */
+    #messages {
+      flex: 1 1 auto; overflow-y: auto;
+      padding: 14px 12px;
+      display: flex; flex-direction: column; gap: 8px;
+      background: #fff;
+    }
+    .row { display: flex; align-items: flex-end; gap: 7px; }
+    .row.me { justify-content: flex-end; }
+    .row .face {
+      width: 26px; height: 26px; border-radius: 50%;
+      object-fit: cover; object-position: center top;
+      image-rendering: pixelated; flex: 0 0 auto;
+    }
+    .bubble {
+      max-width: 72%;
+      padding: 8px 13px;
+      font-size: 15px; line-height: 1.38;
+      border-radius: 19px;
+      word-wrap: break-word; white-space: pre-wrap;
+    }
+    /* 对方（桌宠）：灰色，左下角收一点做出"尾巴" */
+    .row.pet .bubble {
+      background: #e9e9eb; color: #000;
+      border-bottom-left-radius: 5px;
+    }
+    /* 我：iMessage 蓝，右下角收一点 */
+    .row.me .bubble {
+      background: #0b93f6; color: #fff;
+      border-bottom-right-radius: 5px;
+    }
+
+    /* "正在输入"三个跳动的点 */
+    .typing { display: flex; gap: 4px; padding: 11px 14px; }
+    .typing span {
+      width: 7px; height: 7px; border-radius: 50%; background: #b0b0b6;
+      animation: blink 1.3s infinite both;
+    }
+    .typing span:nth-child(2) { animation-delay: 0.2s; }
+    .typing span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes blink {
+      0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
+      30% { opacity: 1; transform: translateY(-3px); }
+    }
+
+    /* 输入栏 */
+    #composer {
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 8px;
+      padding: 10px 12px;
+      border-top: 1px solid #ececec;
+      background: rgba(255, 255, 255, 0.9);
+    }
+    #input {
+      flex: 1 1 auto;
+      height: 36px; padding: 0 14px;
+      border: 1px solid #e2e2e6; border-radius: 18px;
+      font-size: 15px; outline: none;
+      -webkit-user-select: text; user-select: text;
+    }
+    #input:focus { border-color: #cfcfd4; }
+    #send {
+      width: 36px; height: 36px; border: none; border-radius: 50%;
+      background: #0b93f6; color: #fff; font-size: 17px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #send:disabled { background: #c7c7cc; cursor: default; }
+
+    /* 出错 / 未配置时的提示气泡 */
+    .row.pet .bubble.error { background: #fdecea; color: #b3261e; }
+    .settings-btn {
+      display: inline-block; margin-top: 7px;
+      padding: 5px 12px; border: none; border-radius: 13px;
+      background: #0b93f6; color: #fff; font-size: 13px; cursor: pointer;
+    }
+    .settings-btn:hover { background: #0a84e0; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="bar">
+      <img id="avatar" src="../assets/gardevoir/frames/walk/01.png" alt="">
+      <div>
+        <div id="title">Gardevoir</div>
+        <div id="status">在线</div>
+      </div>
+      <button id="close" title="关闭">✕</button>
+    </header>
+
+    <div id="messages"></div>
+
+    <footer id="composer">
+      <input id="input" type="text" placeholder="发消息…" autocomplete="off">
+      <button id="send" title="发送">↑</button>
+    </footer>
+  </div>
+
+  <script>
+    const AVATAR = '../assets/gardevoir/frames/walk/01.png';
+    const messages = document.getElementById('messages');
+    const input = document.getElementById('input');
+    const sendBtn = document.getElementById('send');
+
+    function scrollToBottom() {
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    // 添加一条消息气泡。who: 'me' 或 'pet'
+    function addMessage(text, who) {
+      const row = document.createElement('div');
+      row.className = 'row ' + who;
+      if (who === 'pet') {
+        const face = document.createElement('img');
+        face.className = 'face';
+        face.src = AVATAR;
+        row.appendChild(face);
+      }
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      bubble.textContent = text;
+      row.appendChild(bubble);
+      messages.appendChild(row);
+      scrollToBottom();
+    }
+
+    // "正在输入"指示器
+    let typingRow = null;
+    function showTyping() {
+      if (typingRow) return;
+      typingRow = document.createElement('div');
+      typingRow.className = 'row pet';
+      typingRow.innerHTML =
+        '<img class="face" src="' + AVATAR + '">' +
+        '<div class="bubble typing"><span></span><span></span><span></span></div>';
+      messages.appendChild(typingRow);
+      scrollToBottom();
+    }
+    function hideTyping() {
+      if (typingRow) { typingRow.remove(); typingRow = null; }
+    }
+
+    let streaming = false;   // 正在等/收回复时，禁止再次发送
+
+    // 发送
+    function send() {
+      if (streaming) return;
+      const text = input.value.trim();
+      if (!text) return;
+      addMessage(text, 'me');
+      input.value = '';
+      streaming = true;
+      sendBtn.disabled = true;
+      showTyping();
+      if (window.chatAPI) window.chatAPI.send(text);
+    }
+
+    sendBtn.addEventListener('click', send);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); send(); }
+    });
+    input.addEventListener('input', () => {
+      if (!streaming) sendBtn.disabled = input.value.trim() === '';
+    });
+
+    document.getElementById('close').addEventListener('click', () => {
+      if (window.chatAPI) window.chatAPI.close();
+    });
+
+    // ===== 流式回复：第一段文字到达时建气泡，之后逐段追加（打字机效果）=====
+    let replyBubble = null;
+
+    function ensureReplyBubble() {
+      if (replyBubble) return replyBubble;
+      hideTyping();
+      const row = document.createElement('div');
+      row.className = 'row pet';
+      const face = document.createElement('img');
+      face.className = 'face';
+      face.src = AVATAR;
+      row.appendChild(face);
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      row.appendChild(bubble);
+      messages.appendChild(row);
+      replyBubble = bubble;
+      return bubble;
+    }
+
+    function appendReply(delta) {
+      const bubble = ensureReplyBubble();
+      bubble.textContent += delta;
+      scrollToBottom();
+    }
+
+    function endStream() {
+      replyBubble = null;
+      streaming = false;
+      hideTyping();
+      sendBtn.disabled = input.value.trim() === '';
+    }
+
+    function showReplyError(payload) {
+      const { code, message, partial } = payload || {};
+      hideTyping();
+      replyBubble = null;   // 已收到的 partial 文字留在原气泡里，错误另起一条
+
+      const row = document.createElement('div');
+      row.className = 'row pet';
+      const face = document.createElement('img');
+      face.className = 'face';
+      face.src = AVATAR;
+      row.appendChild(face);
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble error';
+      bubble.textContent = message || '出错了';
+      if (code === 'missing_config') {
+        const btn = document.createElement('button');
+        btn.className = 'settings-btn';
+        btn.textContent = '打开设置';
+        btn.addEventListener('click', () => window.chatAPI && window.chatAPI.openSettings());
+        bubble.appendChild(document.createElement('br'));
+        bubble.appendChild(btn);
+      }
+      row.appendChild(bubble);
+      messages.appendChild(row);
+      scrollToBottom();
+
+      streaming = false;
+      sendBtn.disabled = input.value.trim() === '';
+    }
+
+    if (window.chatAPI) {
+      window.chatAPI.onDelta(appendReply);
+      window.chatAPI.onDone(endStream);
+      window.chatAPI.onError(showReplyError);
+    }
+
+    // 开场白 + 自动聚焦输入框
+    sendBtn.disabled = true;
+    addMessage('你好呀，想聊点什么？', 'pet');
+    input.focus();
+  </script>
+</body>
+</html>
